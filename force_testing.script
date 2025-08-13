@@ -1,0 +1,278 @@
+# Force Testing Script - Seek and Maintain 10N Force
+# Switchable between pure position control and hybrid force mode
+
+# === START-STATE NORMALIZATION (per CLAUDE.md Section 8) ===
+# Target start pose in base frame (edit as needed)
+global g_start_pose = p[0.750, -0.145, 1.000, 2.611, -1.743, 0]
+
+# Motion parameters for moving to start (conservative defaults)
+global g_a = 0.5  # acceleration
+global g_v = 0.25  # velocity
+
+# How to move to start: "auto" | "movel" | "movej" | "movep"
+global g_to_start_move = "auto"  # auto-selects based on distance
+
+# Blending radius for movep (ignored for other moves)
+global g_r = 0.002
+
+# Movement policy: if True, always move; if False, skip when close
+global g_enforce_move_always = False
+
+# Tolerances for proximity check (when g_enforce_move_always = False)
+global g_capture_pos_tol = 0.010   # 10mm
+global g_capture_rot_tol = 0.05    # ~2.9 degrees
+
+# Thresholds for auto-selection (movej when far, movel when near)
+global g_far_threshold_pos = 0.10  # 100mm
+global g_far_threshold_rot = 0.5   # ~28 degrees
+
+# === FORCE TEST CONFIGURATION ===
+global target_force = -10.0         # Target force in N (negative = downward)
+global contact_threshold = -2.0     # Pre-contact detection threshold
+global max_force = -15.0           # Safety limit
+global maintain_duration = 10.0     # How long to maintain force (seconds)
+global search_speed = 0.005        # Search speed (5mm/s)
+global max_search_distance = 0.100  # Maximum search distance (100mm)
+global z_lower_bound = 0.700        # Absolute lower Z limit (700mm)
+
+# Force mode parameters
+global force_speed_limit = 0.005    # Max speed in force mode (5mm/s)
+
+# === GLOBAL VARIABLES ===
+global start_position = p[0.750, -0.145, 1.000, 2.611, -1.743, 0]
+global force_reached = False
+global emergency_stop = False
+
+# === START-STATE NORMALIZATION UTILITIES ===
+# Position distance (m) between positions of two poses
+def pos_dist(p1, p2):
+  dx = p1[0] - p2[0]
+  dy = p1[1] - p2[1]
+  dz = p1[2] - p2[2]
+  return sqrt(dx*dx + dy*dy + dz*dz)
+end
+
+# Axis-angle difference magnitude (rad)
+def rot_dist(p1, p2):
+  drx = p1[3] - p2[3]
+  dry = p1[4] - p2[4]
+  drz = p1[5] - p2[5]
+  return sqrt(drx*drx + dry*dry + drz*drz)
+end
+
+# Pose proximity check
+def within_pose_tol(p_curr, p_goal, pos_tol, rot_tol):
+  return (pos_dist(p_curr, p_goal) <= pos_tol) and (rot_dist(p_curr, p_goal) <= rot_tol)
+end
+
+# Unified helper to move to a pose using the selected primitive
+# Auto-selects movej when far, movel when near (unless overridden)
+def move_to_pose(goal):
+  # Auto-select if g_to_start_move is "auto"
+  move_type = g_to_start_move
+  if move_type == "auto":
+    curr = get_actual_tcp_pose()
+    if (pos_dist(curr, goal) > g_far_threshold_pos) or (rot_dist(curr, goal) > g_far_threshold_rot):
+      move_type = "movej"  # Far: use joint space to avoid singularities
+      textmsg("Auto-selected movej (far from start)")
+    else:
+      move_type = "movel"  # Near: use straight line
+      textmsg("Auto-selected movel (near start)")
+    end
+  end
+  
+  if move_type == "movel":
+    movel(goal, a=g_a, v=g_v)
+  elif move_type == "movej":
+    curr_q = get_actual_joint_positions()
+    q_goal = get_inverse_kin(goal, qnear=curr_q)  # Seed with current joints
+    if q_goal:
+      movej(q_goal, a=g_a, v=g_v)
+    else:
+      textmsg("IK failed, falling back to movel")
+      movel(goal, a=g_a, v=g_v)
+    end
+  elif move_type == "movep":
+    movep(goal, a=g_a, v=g_v, r=g_r)
+  else:
+    # fallback: safe linear move
+    movel(goal, a=g_a, v=g_v)
+  end
+end
+
+# Entrypoint: go directly from current pose to the declared start pose
+def normalize_start():
+  textmsg("Normalizing to start position")
+  
+  # Ensure clean state - always exit force mode first
+  end_force_mode()
+  
+  # Get current position for logging
+  curr = get_actual_tcp_pose()
+  
+  # Move to start position using movel (always works if reachable)
+  movel(g_start_pose, a=g_a, v=g_v, t=0, r=0.01)  # Small blend radius to avoid protective stop
+  
+  # Optional: Add sleep for settling
+  sleep(0.5)
+  
+  textmsg("Start position reached")
+  
+  # TODO: Add position verification here if needed
+  # final = get_actual_tcp_pose()
+  # if not within_tolerance(final, g_start_pose):
+  #   popup("Failed to reach start position")
+  # end
+end
+
+# === SAFETY MONITORING THREAD ===
+thread safety_monitor():
+  while not emergency_stop:
+    current_force = get_tcp_force()
+    z_force = current_force[2]
+    
+    # Check if force exceeds safety limit
+    if z_force < max_force:  # More negative than limit
+      global emergency_stop = True
+      textmsg("SAFETY: Force exceeded limit! ", z_force)
+      end_force_mode()
+      stopj(3.0)
+      popup("Force limit exceeded!", "Safety Stop", True, True)
+    end
+    
+    sync()
+  end
+end
+
+
+# === FORCE MODE CONTROL ===
+def maintain_force_mode():
+  textmsg("Enabling force mode for compliance")
+  
+  # Get current pose as reference frame
+  task_frame = get_actual_tcp_pose()
+  
+  # Selection vector: only Z-axis is compliant
+  selection_vector = [0, 0, 1, 0, 0, 0]
+  
+  # Target wrench: 10N downward force
+  wrench = [0, 0, target_force, 0, 0, 0]
+  
+  # Speed limits for safety
+  limits = [0, 0, force_speed_limit, 0, 0, 0]
+  
+  # Enable force mode
+  force_mode(task_frame, selection_vector, wrench, 2, limits)
+  
+  # Maintain for specified duration
+  sleep(maintain_duration)
+  
+  # Disable force mode
+  end_force_mode()
+  textmsg("Force mode disabled")
+end
+
+# === MAIN FORCE SEEKING FUNCTION ===
+def seek_and_maintain_force():
+  # Store starting position
+  global start_position = get_actual_tcp_pose()
+  textmsg("Starting position stored")
+  
+  # Zero the force sensor
+  zero_ftsensor()
+  sleep(0.5)
+  
+  # Start safety monitoring
+  safety_thread = run safety_monitor()
+  
+  # Phase 1: Search for contact
+  textmsg("Phase 1: Searching for contact...")
+  initial_z = start_position[2]
+  contact_found = False
+  
+  # Continuous movement until light contact
+  # Calculate search target, but respect absolute lower bound
+  target_z = start_position[2] - max_search_distance
+  if target_z < z_lower_bound:
+    target_z = z_lower_bound
+    textmsg("Search limited by lower bound: ", z_lower_bound)
+  end
+  
+  # Make search_target global so thread can access it
+  global search_target = p[start_position[0], start_position[1], target_z, 
+                          start_position[3], start_position[4], start_position[5]]
+  
+  # Create thread for movement
+  thread move_down():
+    movel(search_target, a=0.1, v=search_speed)
+  end
+  
+  # Start moving down
+  thread_move = run move_down()
+  
+  # Monitor for contact
+  while not contact_found and not emergency_stop:
+    current_force = get_tcp_force()[2]
+    current_z = get_actual_tcp_pose()[2]
+    
+    if current_force < contact_threshold:
+      contact_found = True
+      kill thread_move
+      stopj(2.0)
+      textmsg("Contact detected at force: ", current_force)
+    elif (initial_z - current_z) >= max_search_distance:
+      kill thread_move
+      stopj(2.0)
+      textmsg("Max search distance reached without contact")
+      break
+    elif current_z <= z_lower_bound:
+      kill thread_move
+      stopj(2.0)
+      textmsg("Lower bound reached at Z=", current_z)
+      break
+    end
+    
+    sync()
+  end
+  
+  # Phase 2: Maintain force
+  if contact_found and not emergency_stop:
+    textmsg("Phase 2: Maintaining ", target_force, "N for ", maintain_duration)
+    
+    maintain_force_mode()
+    
+    textmsg("Force maintenance complete")
+  end
+  
+  # Phase 3: Return to start
+  if not emergency_stop:
+    textmsg("Phase 3: Returning to start position")
+    movel(start_position, a=0.5, v=0.05, t=0, r=0.01)
+    textmsg("Returned to start position")
+  end
+  
+  # Cleanup
+  global emergency_stop = True  # Stop safety thread
+  join safety_thread
+  
+  if not contact_found and not emergency_stop:
+    popup("No contact found within search distance", "Info", False, False)
+  elif not emergency_stop:
+    textmsg("Force test completed successfully")
+  end
+end
+
+# === MAIN PROGRAM ===
+def main():
+  normalize_start()  # Normalize to start position
+  popup("Force Testing - Hybrid Force Mode", "Starting", False, False, blocking=False)
+  sleep(2)
+  
+  # Run the force seeking test
+  seek_and_maintain_force()
+  
+  textmsg("Program complete")
+end
+
+# Execute
+main()

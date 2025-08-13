@@ -1,0 +1,43 @@
+# Direct version without struct - works via Secondary interface
+# Put all targets & parameters up top for quick edits
+global waypoint_1 = p[0.7, -0.400, 0.750, 2.00, -2.315, 0.122]
+global waypoint_2 = p[0.750, -0.4, 0.750, 2.00, -2.315, 0.122]
+global waypoint_3 = p[0.750, -0.38, 0.750, 2.00, -2.315, 0.122]
+global waypoint_4 = p[0.7, -0.38, 0.750, 2.00, -2.315, 0.122]
+global waypoint_5 = p[0.7, -0.36, 0.750, 2.00, -2.315, 0.122]
+global waypoint_6 = p[0.75, -0.36, 0.750, 2.00, -2.315, 0.122]
+global waypoint_7 = p[0.75, -0.34, 0.750, 2.00, -2.315, 0.122]
+global waypoint_8 = p[0.7, -0.34, 0.750, 2.00, -2.315, 0.122]
+
+# Tool-space motion params
+global ml_a = 0.20
+global ml_v = 0.05
+global ml_r = 0.010
+
+def go_l(target):
+  movel(target, a=ml_a, v=ml_v, t=0, r=ml_r)
+end
+
+def main_loop():
+  go_l(waypoint_1)
+  go_l(waypoint_2)
+  go_l(waypoint_3)
+  go_l(waypoint_4)
+  go_l(waypoint_5)
+  go_l(waypoint_6)
+  go_l(waypoint_7)
+  go_l(waypoint_8)
+end
+
+def program():
+  textmsg("Starting waypoint sequence")
+  i = 0
+  while i < 3:
+    main_loop()
+    i = i + 1
+  end
+  textmsg("Waypoint sequence complete")
+end
+
+# Execute the program
+program()

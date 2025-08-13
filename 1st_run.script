@@ -1,0 +1,43 @@
+# Put all targets & parameters up top for quick edits
+# Per scriptmanualG5_.txt Section 4.2: Lists (no structs in SW5.21)
+global waypoints = [
+  p[0.7, -0.400, 0.70, 2.00, -2.315, 0.122],
+  p[0.750, -0.4, 0.70, 2.00, -2.315, 0.122],
+  p[0.750, -0.38, 0.70, 2.00, -2.315, 0.122],
+  p[0.7, -0.38, 0.70, 2.00, -2.315, 0.122],
+  p[0.7, -0.36, 0.70, 2.00, -2.315, 0.122],
+  p[0.75, -0.36, 0.70, 2.00, -2.315, 0.122],
+  p[0.75, -0.34, 0.70, 2.00, -2.315, 0.122],
+  p[0.7, -0.34, 0.70, 2.00, -2.315, 0.122]
+]
+
+# Tool-space motion params (t=0 => use a/v). Blend r is in meters.
+global ml_a = 0.20
+global ml_v = 0.05
+global ml_r = 0.010
+
+def go_l(target):
+  movel(target, a=ml_a, v=ml_v, t=0, r=ml_r)
+end
+
+def main_loop():
+  go_l(waypoints[0])
+  go_l(waypoints[1])
+  go_l(waypoints[2])
+  go_l(waypoints[3])
+  go_l(waypoints[4])
+  go_l(waypoints[5])
+  go_l(waypoints[6])
+  go_l(waypoints[7])
+end
+
+def program():
+  i = 0
+  while i < 3:
+    main_loop()
+    i = i + 1
+  end
+end
+
+# Execute the program
+program()

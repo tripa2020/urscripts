@@ -1,0 +1,97 @@
+# Test script for start-state normalization
+# Moves from current position to defined start pose
+
+# === START-STATE NORMALIZATION GLOBALS ===
+global g_start_pose = p[0.7451, -0.20418, .9918, 2.68, -1.64, 0]
+global g_a = 0.5  # acceleration
+global g_v = 0.25  # velocity
+global g_to_start_move = "movel"  # force linear movement like 1st_run.script
+global g_r = 0.002  # blend radius for movep
+global g_enforce_move_always = True  # always move for this test
+global g_capture_pos_tol = 0.010  # 10mm
+global g_capture_rot_tol = 0.05  # ~2.9 degrees
+global g_far_threshold_pos = 0.10  # 100mm
+global g_far_threshold_rot = 0.5  # ~28 degrees
+
+# === UTILITY FUNCTIONS ===
+def pos_dist(p1, p2):
+  dx = p1[0] - p2[0]
+  dy = p1[1] - p2[1]
+  dz = p1[2] - p2[2]
+  return sqrt(dx*dx + dy*dy + dz*dz)
+end
+
+def rot_dist(p1, p2):
+  drx = p1[3] - p2[3]
+  dry = p1[4] - p2[4]
+  drz = p1[5] - p2[5]
+  return sqrt(drx*drx + dry*dry + drz*drz)
+end
+
+def within_pose_tol(p_curr, p_goal, pos_tol, rot_tol):
+  return (pos_dist(p_curr, p_goal) <= pos_tol) and (rot_dist(p_curr, p_goal) <= rot_tol)
+end
+
+def move_to_pose(goal):
+  move_type = g_to_start_move
+  if move_type == "auto":
+    curr = get_actual_tcp_pose()
+    if (pos_dist(curr, goal) > g_far_threshold_pos) or (rot_dist(curr, goal) > g_far_threshold_rot):
+      move_type = "movej"
+      textmsg("Auto-selected movej (far from start)")
+    else:
+      move_type = "movel"
+      textmsg("Auto-selected movel (near start)")
+    end
+  end
+  
+  if move_type == "movel":
+    movel(goal, a=g_a, v=g_v)
+  elif move_type == "movej":
+    # Let controller handle IK internally - more robust
+    movej(goal, a=g_a, v=g_v)
+  elif move_type == "movep":
+    movep(goal, a=g_a, v=g_v, r=g_r)
+  else:
+    movel(goal, a=g_a, v=g_v)
+  end
+end
+
+def normalize_start():
+  textmsg("Normalizing to start position")
+  
+  # Ensure not in force mode before repositioning
+  end_force_mode()
+  
+  # Check if we need to move
+  if not g_enforce_move_always:
+    curr = get_actual_tcp_pose()
+    if within_pose_tol(curr, g_start_pose, g_capture_pos_tol, g_capture_rot_tol):
+      textmsg("Already at start position, skipping move")
+    else:
+      move_to_pose(g_start_pose)
+      textmsg("Start position reached")
+    end
+  else:
+    move_to_pose(g_start_pose)
+    textmsg("Start position reached")
+  end
+end
+
+def main():
+  # Log current position
+  curr_pos = get_actual_tcp_pose()
+  textmsg("Starting from current position")
+  
+  # Execute normalization
+  normalize_start()
+  
+  # Log final position
+  final_pos = get_actual_tcp_pose()
+  textmsg("Normalization complete")
+  
+  # Calculate and log distance moved
+  dist_moved = pos_dist(curr_pos, final_pos)
+  textmsg("Distance moved: ", dist_moved)
+end
+main()

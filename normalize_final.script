@@ -1,0 +1,42 @@
+# Minimal start-state normalization using movel only
+# Copy this function into scripts that need consistent start positions
+
+# Target start pose - edit for your application
+global g_start_pose = p[0.7451, -0.20418, .9918, 2.68, -1.64, 0]
+
+# Motion parameters
+global g_norm_a = 0.5   # acceleration (m/s^2)
+global g_norm_v = 0.25  # velocity (m/s)
+
+def normalize_start():
+  textmsg("Normalizing to start position")
+  
+  # Ensure clean state - always exit force mode first
+  end_force_mode()
+  
+  # Get current position for logging
+  curr = get_actual_tcp_pose()
+  
+  # Move to start position using movel (always works if reachable)
+  movel(g_start_pose, a=g_norm_a, v=g_norm_v, t=0, r=0.01)  # Small blend radius to avoid protective stop
+  
+  # Optional: Add sleep for settling
+  sleep(0.5)
+  
+  textmsg("Start position reached")
+  
+  # TODO: Add position verification here if needed
+  # final = get_actual_tcp_pose()
+  # if not within_tolerance(final, g_start_pose):
+  #   popup("Failed to reach start position")
+  # end
+end
+
+def main():
+  # Example usage - call this first in any script
+  normalize_start()
+  
+  # Your script logic continues here
+  textmsg("Ready for main operation")
+end
+main()

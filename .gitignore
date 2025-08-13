@@ -1,0 +1,29 @@
+# URSim and PolyScope
+*.urp
+*.installation
+*.variables
+*.backup
+*.old
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Test outputs
+*.log
+*.txt
+!scriptmanualG5_.txt
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.swp
+*~
